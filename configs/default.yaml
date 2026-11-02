@@ -1,0 +1,31 @@
+resolution_bp: 1000000
+min_order: 3
+max_order: 5
+pair_percentile: 85
+min_mapq: 40
+seed: 540
+tpm_threshold: 1.0
+
+chromosomes:
+  train: ["chr1","chr2","chr3","chr4","chr5","chr6","chr7","chr8","chr9","chr10","chr11","chr12","chr13","chr14","chr15","chr16","chr17","chr18"]
+  val: ["chr19","chr20"]
+  test: ["chr21","chr22"]
+
+negatives:
+  per_positive: 4
+  types: ["random", "distance", "pairwise"]
+
+model:
+  hidden_dim: 64
+  spectral_dim: 8
+  n_layers: 2
+  dropout: 0.1
+  lr: 0.001
+  epochs: 40
+  weight_decay: 0.0001
+
+paths:
+  raw: data/raw
+  processed: data/processed
+  results: results
+  figures: figures

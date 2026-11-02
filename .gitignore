@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+data/raw/
+data/processed/
+results/*.pkl
+results/*.pt
+*.egg-info/
+.ipynb_checkpoints/
+.mplconfig/
