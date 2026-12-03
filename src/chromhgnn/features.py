@@ -40,20 +40,25 @@ def gene_bin_expression(
     return {"rna": expr, "n_genes": n_genes, "n_tf": n_tf}
 
 
-def compartment_pc1(graph: ChromosomeHypergraph) -> np.ndarray:
-    A = clique_adjacency(graph.incidence)
+def compartment_pc1_from_incidence(H: np.ndarray) -> np.ndarray:
+    """Leading eigenvector of the clique expansion of H (compartment-like PC1)."""
+    n = H.shape[0]
+    A = clique_adjacency(H)
     if A.sum() == 0:
-        return np.zeros(graph.n_nodes, dtype=np.float32)
-    # correlation-like normalization, then first eigenvector
+        return np.zeros(n, dtype=np.float32)
     deg = A.sum(axis=1, keepdims=True)
     deg[deg == 0] = 1.0
     P = A / deg
     P = 0.5 * (P + P.T)
-    evals, evecs = np.linalg.eigh(P)
+    _evals, evecs = np.linalg.eigh(P)
     v = evecs[:, -1]
     if v.sum() < 0:
         v = -v
     return v.astype(np.float32)
+
+
+def compartment_pc1(graph: ChromosomeHypergraph) -> np.ndarray:
+    return compartment_pc1_from_incidence(graph.incidence)
 
 
 def assemble_node_features(

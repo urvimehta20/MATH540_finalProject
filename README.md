@@ -2,11 +2,15 @@
 
 MATH/BIOINF 540 final project. Builds on Dotson, Chen, Lindsly et al., *Deciphering multi-way interactions in the human genome*, Nature Communications (2022).
 
+**Why.** Genes that define cell identity are transcribed at hubs where several DNA regions occupy the same nuclear volume. Hi-C cannot see those simultaneous meetings. This project asks which 3-, 4-, and 5-way Pore-C contacts look like transcription clusters, and whether published AUCs near 0.98 were measuring that biology or an easy negative-sampling trick.
+
 The paper represents Pore-C contacts as an incidence-matrix hypergraph, computes Laplacian entropy, and labels transcription clusters. This repository adds the prediction step they pointed to but did not implement: a spectral incidence HGNN that scores $k$-way contacts and cluster membership, evaluated with **hard genomic negatives**, not only random $k$-tuples.
+
+**Claim.** Random $k$-tuples inflate AUC to ~0.95; pairwise-but-not-multiway negatives drop the HGNN to ~0.68. That drop is the headline. Spectral features are computed only on the support incidence $H_{\mathrm{supp}}$ (held-out hyperedges never enter $L$). Cluster-head scores are reported after holding out the Pol II / RNA marks that define the labels. Entropy is reported against SVD, GCN, support-only, and random reconstructions.
 
 ## What is novel here
 
-- Distance-matched and pairwise-but-not-multiway negatives (random negatives give AUC ~0.95; pairwise-not-multiway drops to ~0.69).
+- Distance-matched and pairwise-but-not-multiway negatives (random negatives give AUC ~0.95; pairwise-not-multiway drops the HGNN to ~0.68).
 - A second task: Dotson-style transcription clusters vs non-functional contacts.
 - Message passing on the same incidence matrix \(H\) and Laplacian \(L = D - HE^{-1}H^\top\) used in the paper, with Fiedler/SVD skip features.
 - Evaluation with hypergraph entropy and spectral similarity, plus a HAT-style SVD logistic baseline.
@@ -15,11 +19,11 @@ The paper represents Pore-C contacts as an incidence-matrix hypergraph, computes
 
 | Model | AUC random | AUC distance | AUC pairwise≠multiway | Cluster AUC (val) |
 |---|---:|---:|---:|---:|
-| Spectral HGNN | 0.953 | 0.868 | 0.693 | 0.882 |
-| Clique-expansion GCN | 0.954 | 0.872 | 0.699 | 0.820 |
-| SVD / HAT logistic | 0.907 | 0.705 | 0.692 | 0.568 |
+| Spectral HGNN | 0.947 | 0.866 | 0.677 | 0.884 |
+| Clique-expansion GCN | 0.956 | 0.866 | 0.711 | 0.847 |
+| SVD / HAT logistic | 0.909 | 0.718 | 0.692 | 0.553 |
 
-chr22 predicted vs observed hypergraph entropy: 3.375 vs 3.377 (similarity 0.83).
+**Headline.** Random $k$-tuples → pairwise-but-not-multiway is $0.95 \to 0.68$. Cluster AUC stays $0.85$ when Pol II/RNA/gene counts are held out of training. chr22 entropy: observed $3.377$, HGNN $3.371$, random reconstruction $3.518$.
 
 ## Repository layout
 

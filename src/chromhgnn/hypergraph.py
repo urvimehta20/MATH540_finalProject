@@ -116,7 +116,9 @@ def clique_adjacency(H: np.ndarray) -> np.ndarray:
     if H.shape[1] == 0:
         return np.zeros((H.shape[0], H.shape[0]), dtype=np.float64)
     Hf = np.clip(np.nan_to_num(H, nan=0.0), 0.0, 1.0).astype(np.float64)
-    A = Hf @ Hf.T
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+        A = Hf @ Hf.T
+    A = np.nan_to_num(A, nan=0.0, posinf=0.0, neginf=0.0)
     np.fill_diagonal(A, 0.0)
     return (A > 0.5).astype(np.float64)
 

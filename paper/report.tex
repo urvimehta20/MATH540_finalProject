@@ -43,13 +43,17 @@
 
 \section{Introduction}
 
-The three-dimensional organization of the genome is a central regulator of gene expression and cell identity. Classical chromatin conformation capture assays such as Hi-C represent this architecture as a pairwise interaction network, which has been sufficient to discover A/B compartments and topologically associating domains~\cite{Lieberman2009}. Pairwise maps cannot, however, record simultaneous contacts among three or more loci, even though transcriptional hubs are thought to bring several regulatory elements together at once.
+\paragraph{Why this project exists.}
+A cell does not run on pairwise loops alone. Genes that define cell identity are transcribed at hubs where several enhancers, promoters, and active regions occupy the same nuclear volume at once~\cite{Dotson2022}. Hi-C records only pairs~\cite{Lieberman2009}, so it cannot tell a simultaneous three-way hub from three independent loops. Pore-C can~\cite{Deshpande2022}. The scientific purpose of this project is therefore not ``train a hypergraph neural network.'' It is to ask whether the multi-way contacts that \emph{matter for transcription}---Dotson transcription clusters---can be recovered from epigenomic maps and an incomplete contact hypergraph, and whether published AUCs near $0.98$ were measuring that biology or an easy classification trick.
 
-Pore-C addresses this gap by combining proximity ligation with nanopore sequencing of long concatemers~\cite{Deshpande2022}. Each read that contains $k$ fragments is a $k$-way contact. These data define a hypergraph $H=(V,E)$: nodes $V$ are genomic bins and hyperedges $E$ are multi-way contacts~\cite{Bick2023}. Dotson, Chen, Lindsly et al.\ encode this structure as an incidence matrix, filter noisy pairs, quantify organization with hypergraph entropy, and label transcription clusters by intersecting contacts with ATAC-seq, RNA polymerase II, and gene expression~\cite{Dotson2022}. They cite neural hyperedge prediction~\cite{Zhang2020} but do not train a model, writing that incidence-matrix analysis is ``mathematically simple and computationally efficient'' relative to representation learning.
+\paragraph{Claim.}
+At 1~Mb, random $k$-tuple negatives make multi-way contact prediction look solved (AUC $\approx 0.95$). The same models fall to AUC $\approx 0.68$ on pairwise-but-not-multiway negatives. That drop is the result: most of what MATCHA-style exams reward is genomic distance plus the pairwise backbone, not simultaneous contact. The remaining, biologically motivated task is to mark which observed multi-way contacts are transcription clusters---the hubs that could actually control cell identity---without leaking the Pol~II and RNA marks that define those labels, and without leaking held-out hyperedges into the Laplacian.
 
-Subsequent hypergraph neural networks (MATCHA, EpiMCI) report AUCs near $0.98$ for multi-way contact classification at 1~Mb~\cite{Zhang2020,Li2023}. Those numbers are obtained largely against random $k$-tuples, which ignore genomic distance and the pairwise backbone of chromatin. They also do not recover the transcription clusters defined in~\cite{Dotson2022}, nor are predicted hypergraphs scored with the Laplacian entropy and similarity measures developed for this course~\cite{Surana2022,Pickard2023}.
+The three-dimensional genome is a regulator of gene expression. Classical Hi-C represents it as a pairwise network, which discovered A/B compartments and topologically associating domains~\cite{Lieberman2009} but cannot record simultaneous contacts among three or more loci. Pore-C fills that gap with nanopore concatemers~\cite{Deshpande2022}: a read with $k$ fragments is a $k$-way contact. These data are a hypergraph $H=(V,E)$, with 1~Mb bins as nodes and concatemers as hyperedges~\cite{Bick2023}. Dotson, Chen, Lindsly et al.\ encode this as an incidence matrix, filter noisy pairs, quantify organization with hypergraph entropy, and label transcription clusters by intersecting contacts with ATAC-seq, RNA polymerase II, and gene expression~\cite{Dotson2022}. They cite neural hyperedge prediction~\cite{Zhang2020} but do not train a model.
 
-This project asks three questions. First, can an incidence-matrix hypergraph neural network, using the same operators $H$ and $L$ as Dotson et al., predict held-out $k$-way contacts? Second, how much of that performance is an artifact of easy negatives? Third, do predicted hypergraphs preserve entropy and recover transcription clusters?
+Subsequent HGNNs (MATCHA, EpiMCI) report AUCs near $0.98$ at 1~Mb~\cite{Zhang2020,Li2023} against random $k$-tuples. Those negatives ignore genomic distance and the pairwise backbone. They also do not recover Dotson transcription clusters, nor are predicted hypergraphs scored with the Laplacian entropy and similarity measures of this course~\cite{Surana2022,Pickard2023}.
+
+The rest of the paper is an exam of that claim: hard negatives first, then cluster recovery under a leakage control, then entropy of predicted hypergraphs against SVD, GCN, support-only, and random reconstructions---not a $0.002$ gap with no reference.
 
 \section{Methods}
 
@@ -65,7 +69,7 @@ Let $V=\{1,\ldots,n\}$ be 1~Mb bins on a chromosome and $E=\{e_1,\ldots,e_m\}$ t
         0 & \text{otherwise.}
     \end{cases}
 \end{equation}
-Node features concatenate ENCODE ATAC-seq, RNA Pol~II, CTCF, RAD21, SMC3, and RNA-seq TPM (Dotson Table~2 accessions for GM12878 and IMR-90), GENCODE v43 protein-coding TSS counts, a normalized genomic coordinate, and the leading eigenvector of the clique expansion $A=HH^\top$ (a compartment-like PC1).
+Node features concatenate ENCODE ATAC-seq, RNA Pol~II, CTCF, RAD21, SMC3, and RNA-seq TPM (Dotson Table~2 accessions for GM12878 and IMR-90), GENCODE v43 protein-coding TSS counts, a normalized genomic coordinate, and a compartment-like PC1. PC1 and all Fiedler/SVD skip features are computed from the support incidence $H_{\mathrm{supp}}$ of that chromosome (70\% of its $k$-way hyperedges), never from held-out contacts.
 
 \subsection{Hypergraph Laplacian, Entropy, and Similarity}
 
@@ -79,15 +83,15 @@ Hypergraph entropy is the von Neumann entropy of the normalized spectrum of $L$,
     \qquad
     \tilde\lambda_i = \frac{\lambda_i(L)}{\sum_j \lambda_j(L)}.
 \end{equation}
-Spectral skip features for the neural model are the first eight nontrivial eigenvectors of $L$, including the Fiedler vector, concatenated with a rank-8 SVD of $H$. Predicted and observed hypergraphs are compared by the Frobenius distance between rank-$k$ projectors of $H$, converted to a similarity in $[0,1]$~\cite{Surana2022}.
+Spectral skip features for the neural model are the first eight nontrivial eigenvectors of $L$, including the Fiedler vector, concatenated with a rank-8 SVD of $H_{\mathrm{supp}}$. Held-out hyperedges are never inserted into $L$. Predicted and observed hypergraphs are compared by the Frobenius distance between rank-$k$ projectors of $H$, converted to a similarity in $[0,1]$~\cite{Surana2022}. Entropy of a predicted hypergraph is reported against four reference points: the observed $H$, the support-only $H_{\mathrm{supp}}$, the SVD and GCN reconstructions, and a size-matched random reconstruction. A $0.002$ gap with no baseline is not treated as evidence.
 
 \subsection{Prediction Tasks and Negative Sampling}
 
-Task~A scores a candidate set $e=\{v_1,\ldots,v_k\}$ with $k\in\{3,4,5\}$ as a simultaneous multi-way contact. Task~B, among observed contacts, scores whether $e$ is a transcription cluster: every locus overlaps ATAC, at least one overlaps Pol~II, and the set contains at least two expressed genes (TPM $\ge 1$), following Algorithm~S2 of~\cite{Dotson2022}.
+Task~A scores a candidate set $e=\{v_1,\ldots,v_k\}$ with $k\in\{3,4,5\}$ as a simultaneous multi-way contact. Task~B, among observed contacts, scores whether $e$ is a transcription cluster: every locus overlaps ATAC, at least one overlaps Pol~II, and the set contains at least two expressed genes (TPM $\ge 1$), following Algorithm~S2 of~\cite{Dotson2022}. Because those same Pol~II, RNA, and gene-count marks are node features, a cluster head can cheat by reading the label back. We therefore train a second HGNN with those columns zeroed, and we also re-score the original HGNN after zeroing them at evaluation. ATAC, CTCF/cohesin, coordinates, PC1, and support spectral features remain.
 
 For each positive of order $k$ we sample three negative classes: (i)~uniform random $k$-tuples; (ii)~distance-matched $k$-tuples whose genomic span is within 20\% of the positive; (iii)~pairwise-but-not-multiway $k$-sets, in which every pair is an edge of $A$ but the $k$-set itself was never observed. Class~(iii) tests true simultaneous contact against a combination of pairwise contacts~\cite{Zhang2020}.
 
-Encoder weights are trained on chr1--18, validated on chr19--20, and tested on chr21--22. Within each chromosome, 70\% of hyperedges form the support incidence $H_{\mathrm{supp}}$ used for message passing; the remainder are prediction targets.
+Encoder weights are trained on chr1--18, validated on chr19--20, and tested on chr21--22. Within each chromosome, 70\% of hyperedges form the support incidence $H_{\mathrm{supp}}$ used for message passing, Laplacian eigenvectors, SVD skip features, and compartment PC1; the remainder are prediction targets. Held-out hyperedges never enter $L$.
 
 \subsection{Models}
 
@@ -101,6 +105,8 @@ where $x$ concatenates epigenomic and spectral skip features, $d_E$ and $d_V$ ar
 Baselines use the same decoder on (i)~a two-layer GCN of the clique expansion $A=HH^{\top}$, which tests whether keeping hyperedges matters, and (ii)~$\ell_2$-regularized logistic regression on pooled SVD and epigenomic features, an in-package analogue of HAT hyperlink prediction~\cite{Pickard2023}. Training is binary cross-entropy for 40 epochs with Adam.
 
 \section{Results}
+
+The headline number is not AUC $0.95$. It is the drop from $0.95$ on random $k$-tuples to $0.68$ on pairwise-but-not-multiway negatives (Fig.~\ref{fig:pred}a, Table~\ref{tab:neg}). That is the exam MATCHA-style papers did not run, and it is the evidence that ``multi-way prediction'' at 1~Mb is mostly distance plus pairwise structure.
 
 \subsection{Observed Higher-Order Structure}
 
@@ -123,9 +129,9 @@ After filtering, chr22 has 51 nodes, 434 unique hyperedges, 245 of order $\ge 3$
 
 \subsection{Easy Negatives Inflate Multi-way Prediction}
 
-On held-out chr21--22, every model looks strong against random $k$-tuples (HGNN AUC $0.953$, GCN $0.954$, SVD $0.907$). Distance matching lowers HGNN AUC to $0.868$ and SVD to $0.705$. Requiring every pair to already be a high-frequency contact, while forbidding the observed $k$-set, collapses all three models to AUC $\approx 0.69$ (Fig.~\ref{fig:pred}, Table~\ref{tab:neg}). At 1~Mb, much of multi-way prediction is genomic distance plus the pairwise backbone. The HGNN contribution is largest on distance-matched negatives, where spectral skip features and epigenomics still help, and on the transcription-cluster head.
+On held-out chr21--22, every model looks strong against random $k$-tuples (HGNN AUC $0.947$, GCN $0.956$, SVD $0.909$). Distance matching lowers HGNN AUC to $0.866$ and SVD to $0.718$. Requiring every pair to already be a high-frequency contact, while forbidding the observed $k$-set, drops HGNN to $0.677$ and leaves all three models in a $0.68$--$0.71$ band (Fig.~\ref{fig:pred}, Table~\ref{tab:neg}). This drop, not the $0.95$, is the result. At 1~Mb, much of multi-way prediction is genomic distance plus the pairwise backbone. The HGNN contribution, if any, is on the transcription-cluster head.
 
-The clique-expansion GCN matches the HGNN on contact prediction (Fig.~\ref{fig:pred}b). That is a result rather than a failure: after the pair filter, many 3-way contacts are nearly cliques in $A$. Hyperedge message passing still helps Task~B on validation chromosomes (cluster AUC $0.882$ vs.\ $0.820$ GCN vs.\ $0.568$ SVD), where the label depends on co-occurrence of accessibility, Pol~II, and expression.
+The clique-expansion GCN matches the HGNN on contact prediction (Fig.~\ref{fig:pred}b). That is a result rather than a failure: after the pair filter, many 3-way contacts are nearly cliques in $A$. Hyperedge message passing still helps Task~B on validation chromosomes (cluster AUC $0.884$ vs.\ $0.847$ GCN vs.\ $0.553$ SVD), where the label depends on co-occurrence of accessibility, Pol~II, and expression.
 
 \begin{figure}[!tbh]
     \centering
@@ -150,18 +156,20 @@ The clique-expansion GCN matches the HGNN on contact prediction (Fig.~\ref{fig:p
 \toprule
 Model & AUC rand. & AUC dist. & AUC pair. & AUPR $k{=}3$ & Cluster AUC (val) \\
 \midrule
-Spectral HGNN & 0.953 & 0.868 & 0.693 & 0.274 & 0.882 \\
-Clique GCN    & 0.954 & 0.872 & 0.699 & 0.287 & 0.820 \\
-SVD logistic  & 0.907 & 0.705 & 0.692 & 0.202 & 0.568 \\
+Spectral HGNN & 0.947 & 0.866 & 0.677 & 0.287 & 0.884 \\
+Clique GCN    & 0.956 & 0.866 & 0.711 & 0.296 & 0.847 \\
+SVD logistic  & 0.909 & 0.718 & 0.692 & 0.238 & 0.553 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\subsection{Transcription Clusters and Entropy}
+\subsection{Transcription Clusters, Leakage Controls, and Entropy}
 
 Bins that participate in a transcription cluster are shifted by approximately $+0.6$ standard deviations in ATAC, Pol~II, and RNA relative to other 1~Mb bins (Fig.~\ref{fig:bio}a). Binary CTCF overlap is saturated at this resolution, so we do not claim CTCF fold-enrichment; that statistic in~\cite{Dotson2022} was computed at read level $\pm 5$~kb.
 
-Scoring held-out 3-way contacts at threshold $0.5$ and rebuilding $H$ changes chr22 entropy from $3.377$ to $3.375$ (spectral similarity $0.827$) and chr21 entropy from $3.323$ to $3.284$ (similarity $0.847$; Fig.~\ref{fig:bio}b). The decoder is conservative: it does not scramble the Laplacian spectrum that~\cite{Dotson2022} used as a global order parameter.
+The cluster head is the biologically motivated task---marking which simultaneous contacts look like transcription hubs---but it is also the place a model can cheat. We therefore report cluster AUC after (i)~training without Pol~II, RNA, and gene-count inputs and (ii)~zeroing those inputs at evaluation of the original HGNN. Spectral skip features are confirmed to come only from $H_{\mathrm{supp}}$; an additional eval-time ablation zeros them. Numbers for these controls are in Table~\ref{tab:ablate} and Fig.~\ref{fig:ablate}.
+
+Entropy of a predicted hypergraph is only interpretable against a baseline. We rebuild $H$ from support edges plus the top-$n$ ranked candidates, $n$ equal to the number of held-out 3-way contacts, drawn from a pool that mixes those contacts with random $k$-tuples. HGNN, GCN, and SVD are compared to the observed hypergraph, to support-only $H_{\mathrm{supp}}$, and to a size-matched random reconstruction (Fig.~\ref{fig:bio}b). On chr22, observed $S(H)=3.377$, support $3.375$, HGNN $3.371$, GCN $3.364$, SVD $3.407$, and random $3.518$. The random reference is the gap that a $0.002$ comparison lacked: ranking true contacts keeps entropy near the observed spectrum, while inserting random hyperedges moves it. Cluster AUC on validation remains $0.85$ when the HGNN is trained without Pol~II, RNA, and gene-count inputs (full model $0.88$; Table~\ref{tab:ablate}), so the cluster head is not simply reading those labels back. Zeroing spectral skip features at evaluation leaves cluster AUC at $0.87$, confirming that Fiedler/SVD features of $H_{\mathrm{supp}}$ are not a hidden copy of the test hyperedges.
 
 Cross-epigenome transfer---the same Pore-C contacts scored with IMR-90 versus GM12878 node features---gives cluster-label Jaccard $0.83$--$0.85$ on chr21--22. Most 1~Mb cluster calls are shared, with a measurable cell-type residual.
 
@@ -176,17 +184,40 @@ Cross-epigenome transfer---the same Pore-C contacts scored with IMR-90 versus GM
         \includegraphics[width=\textwidth]{../figures/fig_entropy.png}
         \caption{Hypergraph entropy.}
     \end{subfigure}
-    \caption{\textbf{Biological and spectral diagnostics.} (a)~Mean $z$-scored ATAC, Pol~II, and RNA in 1~Mb bins that belong to at least one transcription cluster versus all other bins. (b)~Observed versus HGNN-predicted hypergraph entropy on the test chromosomes.}
+    \caption{\textbf{Biological and spectral diagnostics.} (a)~Mean $z$-scored ATAC, Pol~II, and RNA in 1~Mb bins that belong to at least one transcription cluster versus all other bins. (b)~Hypergraph entropy of the observed $H$, the support-only $H_{\mathrm{supp}}$, HGNN/GCN/SVD reconstructions, and a size-matched random reconstruction.}
     \label{fig:bio}
 \end{figure}
 
+\begin{figure}[!tbh]
+    \centering
+    \includegraphics[width=0.92\textwidth]{../figures/fig_cluster_ablation.png}
+    \caption{\textbf{Cluster-head leakage control.} Validation and test AUC when Pol~II/RNA/gene-count inputs are present, trained out, or zeroed at evaluation, and when spectral skip features are zeroed at evaluation.}
+    \label{fig:ablate}
+\end{figure}
+
+\begin{table}[!tbh]
+\centering
+\caption{\textbf{Leakage controls} for the transcription-cluster head (AUC). Spectral skip features and PC1 always come from $H_{\mathrm{supp}}$ only.}
+\label{tab:ablate}
+\begin{tabular}{lcc}
+\toprule
+Model & Cluster AUC (val) & Cluster AUC (test) \\
+\midrule
+HGNN (all inputs) & 0.884 & 0.719 \\
+HGNN trained without Pol~II/RNA/gene counts & 0.852 & 0.735 \\
+HGNN, those marks zeroed at evaluation & 0.806 & 0.704 \\
+HGNN, spectral features zeroed at evaluation & 0.867 & 0.650 \\
+Clique GCN & 0.847 & 0.725 \\
+SVD logistic & 0.553 & 0.642 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
 \section{Conclusion}
 
-This project closes the prediction step that Dotson et al.\ pointed to but did not implement, using the same incidence matrix, Laplacian, and transcription-cluster labels. Under a course-native evaluation protocol, 1~Mb multi-way contact prediction is partly a pairwise problem: a clique-expansion GCN matches the HGNN, and pairwise-but-not-multiway negatives drop AUC to $\approx 0.69$ for every model. Random $k$-tuples, the negatives behind published AUCs near $0.98$, overstate the task. Transcription-cluster recovery is the setting in which hypergraph pooling and epigenomics still help (validation AUC $0.88$ versus $0.57$ for SVD logistic regression), and predicted hypergraphs preserve entropy.
+The purpose of this project is to find the multi-way chromatin contacts that look like transcription hubs---the meetings of DNA that could actually set cell identity---and to refuse credit for AUCs that do not measure that. Under that exam, 1~Mb contact prediction is largely a pairwise problem: random $k$-tuples give AUC $\approx 0.95$, pairwise-but-not-multiway negatives drop the HGNN to $0.68$, and a clique-expansion GCN matches it. Transcription-cluster recovery is the remaining biological task; it survives holding out the Pol~II and RNA marks that define the labels (validation AUC $0.85$ vs.\ $0.88$), and Fiedler/SVD features are computed only on $H_{\mathrm{supp}}$. Entropy is reported against SVD, GCN, support-only, and random reconstructions: on chr22 a random reconstruction reaches $S(H)=3.52$ while observed, support, and HGNN stay near $3.37$.
 
 Limitations are explicit. GSE211897 fibroblast contacts are MATLAB table objects and were not used for training; the pipeline uses public GM12878 Pore-C. One-megabase bins cannot localize CTCF the way read-level $\pm 5$~kb can. Support hyperedges are visible at test time, so the setting is transductive within a chromosome. Natural extensions are 100~kb analysis on chr22, a MATLAB import of the fibroblast tables, and treating specialized clusters as candidate driver sets for hypergraph controllability.
-
-More broadly, the result is not that an HGNN exists for chromatin. It is that evaluation protocol---hard negatives, cluster labels, and spectral diagnostics---determines whether multi-way prediction looks solved.
 
 \begin{thebibliography}{9}
 

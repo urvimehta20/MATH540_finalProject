@@ -8,9 +8,9 @@
 
 ## 1. What are you trying to do?
 
-From epigenomic features and an incomplete Pore-C hypergraph, predict which sets of genomic loci form simultaneous multi-way chromatin contacts, and which of those contacts are cell-type-specific transcription clusters.
+Find the places in the genome where several regions meet at once *and those meetings are used for transcription*---the hubs that help a cell turn on the genes that make it that cell type.
 
-No jargon version: the genome folds so that more than two places can touch at once. We want a model that, looking at a 1 Mb stretch of DNA and its activity marks, can guess which groups of three, four, or five stretches sit together, and which of those groups are actually used for transcription.
+No jargon version: DNA is not a loose string. In a living cell, several stretches of it can occupy the same spot in the nucleus while a gene is being read. Hi-C only sees pairs. We want to (i) score which groups of three to five 1 Mb stretches actually sit together, and (ii) mark which of those groups look like transcription hubs. The point is not the network for its own sake. It is to nominate regulatory hubs, and to stop treating inflated AUCs as if they already solved that problem.
 
 ## 2. How is it done today, and what are the limits of current practice?
 
@@ -20,16 +20,16 @@ No jargon version: the genome folds so that more than two places can touch at on
 
 ## 3. What is new in your approach, and why do you think it will succeed?
 
-1. **Hard negatives.** Distance-matched k-tuples and pairwise-but-not-multiway sets, not only random k-tuples.
-2. **A second task.** Transcription-cluster versus non-functional observed contact, using the Dotson labeling rules.
-3. **Spectral incidence HGNN.** Message passing on the same incidence matrix \(H\) used in the paper, with Fiedler / truncated-SVD skip features from the hypergraph Laplacian \(L = D - H E^{-1} H^\top\).
-4. **Course-native evaluation.** Predicted hypergraphs are scored with hypergraph entropy, Surana–Chen–Rajapakse-style similarity, CTCF/cohesin enrichment, and a HAT-style SVD hyperlink baseline — not AUC alone.
+1. **Hard negatives.** Distance-matched k-tuples and pairwise-but-not-multiway sets, not only random k-tuples. The headline is the drop from ~0.95 to ~0.68, not the easy AUC.
+2. **A second task, with a leakage control.** Transcription-cluster versus non-functional observed contact, using the Dotson labeling rules. Pol II, RNA, and gene-count marks that define those labels are held out of a second HGNN so the cluster head cannot read the answer.
+3. **Spectral incidence HGNN without test leakage.** Message passing on \(H_{\mathrm{supp}}\) only. Fiedler / truncated-SVD skip features and compartment PC1 come from \(L = D - H_{\mathrm{supp}} E^{-1} H_{\mathrm{supp}}^\top\), never from held-out hyperedges.
+4. **Course-native evaluation with reference points.** Predicted hypergraphs are scored with hypergraph entropy against SVD, GCN, support-only, and random reconstructions, plus Surana–Chen–Rajapakse-style similarity. A 0.002 entropy gap with no baseline is not treated as evidence.
 
 This should work because multi-way contacts are strongly structured by genomic distance, compartments (the Fiedler / PC1 axis), and local epigenomic activity. Those signals are exactly what the spectral features and ENCODE tracks provide.
 
 ## 4. Who cares? If you are successful, what difference will it make?
 
-The project closes the prediction step that Dotson et al. explicitly left to neural methods (their citation of MATCHA). It connects HGNNs to the spectral, entropy, and incidence-matrix language of MATH 540, and it asks a biological question the earlier HGNNs do not: which predicted multi-way hubs look like transcription clusters that define cell identity.
+If a three-way contact is a transcription cluster, those loci are candidate co-regulators of cell identity. Predicting that from cheaper epigenomic maps, rather than from complete Pore-C in every cell type, would let us nominate hubs where multi-way sequencing was never done. If instead the model only works against random k-tuples, then MATCHA-style AUCs near 0.98 have been answering the wrong exam, and the field should stop treating multi-way prediction as solved. The difference this project makes is that distinction.
 
 ## 5. What are the risks?
 

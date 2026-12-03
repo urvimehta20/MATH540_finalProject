@@ -14,10 +14,15 @@ import yaml
 from sklearn.metrics import average_precision_score, roc_auc_score
 
 from .baselines import fit_svd_logistic, predict_svd_logistic
+from .features import compartment_pc1_from_incidence
 from .hypergraph import clique_adjacency, hypergraph_entropy, hypergraph_similarity, incidence_from_edges, spectral_features
 from .metrics import binary_scores, enrichment, precision_at_k, roc_pr_points
 from .models import CliqueGCN, SpectralHGNN
 from .negatives import build_examples
+
+# Columns of X that also define Dotson transcription-cluster labels.
+# Zeroing them is the cluster-head leakage control requested at midterm review.
+LEAK_COLS = np.array([1, 5, 6, 7])  # Pol II, RNA, n_genes, n_tf
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -79,6 +84,12 @@ def collect_split_examples(bundle, chroms, cfg, seed_offset=0):
             continue
         train_e, val_e, test_e = split_edges(edges, seed=cfg["seed"] + seed_offset + i)
         H_support = incidence_from_edges(rec["n_nodes"], train_e)
+        # Spectral skip features and compartment PC1 come only from H_support
+        # (the 70% train split of this chromosome). Held-out hyperedges never
+        # enter L = D - H E^{-1} H^T or the clique-expansion PC1.
+        X = np.array(rec["X"], dtype=np.float32, copy=True)
+        X[:, -1] = compartment_pc1_from_incidence(H_support)
+        spec = spectral_features(H_support, k=int(cfg["model"]["spectral_dim"]))
         # Build negatives against the full observed set so we do not accidentally
         # sample a true contact that was assigned to another split.
         fake = {"n_nodes": rec["n_nodes"], "hyperedges": rec["hyperedges"], "incidence": rec["incidence"]}
@@ -86,10 +97,10 @@ def collect_split_examples(bundle, chroms, cfg, seed_offset=0):
         packed.append(
             {
                 "chrom": chrom,
-                "X": rec["X"],
+                "X": X,
                 "H_support": H_support,
                 "A_support": clique_adjacency(H_support),
-                "spec": spectral_features(H_support, k=int(cfg["model"]["spectral_dim"])),
+                "spec": spec,
                 "labels": rec["labels"],
                 "all_edges": rec["hyperedges"],
                 "train_e": train_e,
@@ -121,14 +132,22 @@ def flatten_examples(packed, split: str, k_list, neg_types):
     return xs
 
 
-def torch_train(model, kind: str, packed, cfg, device, k_list, neg_types):
+def node_matrix(item, mask_cols=None, drop_spec=False) -> np.ndarray:
+    X = np.array(item["X"], dtype=np.float32, copy=True)
+    if mask_cols is not None and len(mask_cols):
+        X[:, np.asarray(mask_cols)] = 0.0
+    spec = np.zeros_like(item["spec"]) if drop_spec else item["spec"]
+    return np.concatenate([X, spec], axis=1)
+
+
+def torch_train(model, kind: str, packed, cfg, device, k_list, neg_types, mask_cols=None):
     opt = torch.optim.Adam(model.parameters(), lr=float(cfg["model"]["lr"]), weight_decay=float(cfg["model"]["weight_decay"]))
     history = []
     for epoch in range(int(cfg["model"]["epochs"])):
         model.train()
         losses = []
         for item in packed:
-            X = _as_tensor(np.concatenate([item["X"], item["spec"]], axis=1), device)
+            X = _as_tensor(node_matrix(item, mask_cols=mask_cols), device)
             if kind == "hgnn":
                 H = _as_tensor(item["H_support"], device)
                 z = model.encode(X, H)
@@ -194,9 +213,9 @@ def cluster_targets(item, edges: List[Sequence[int]]) -> List[float]:
 
 
 @torch.no_grad()
-def predict_model(model, kind, item, edges, device):
+def predict_model(model, kind, item, edges, device, mask_cols=None, drop_spec=False):
     model.eval()
-    X = _as_tensor(np.concatenate([item["X"], item["spec"]], axis=1), device)
+    X = _as_tensor(node_matrix(item, mask_cols=mask_cols, drop_spec=drop_spec), device)
     if kind == "hgnn":
         z = model.encode(X, _as_tensor(item["H_support"], device))
     else:
@@ -256,16 +275,54 @@ def score_split(packed, split, k_list, neg_types, scorers, device):
     return report, curves
 
 
-def predicted_hypergraph(item, scorer, k=3, top_frac=1.0):
-    """Keep support edges plus high-scoring test positives for entropy diagnostics."""
+def reconstruction_candidates(item, k=3):
     test_pos = [e for e in item["test_e"] if len(e) == k]
-    if not test_pos:
-        edges = list(item["train_e"])
-        return incidence_from_edges(item["X"].shape[0], edges)
-    scores = scorer(item, test_pos)[:, 0]
-    keep = [e for e, s in zip(test_pos, scores) if s >= 0.5]
-    edges = list(item["train_e"]) + keep
-    return incidence_from_edges(item["X"].shape[0], edges)
+    n_neg = max(len(test_pos) * 4, 8)
+    negs = list(item["examples"][k]["neg"]["random"][:n_neg])
+    return test_pos, negs
+
+
+def predicted_hypergraph(item, scorer, k=3, threshold=0.5):
+    """Support edges plus the top-|test positives| ranked candidates.
+
+    Candidates are held-out 3-way contacts mixed with random k-tuples. Ranking
+    (not a 0.5 cutoff) is the entropy exam: a model that cannot tell true
+    contacts from random ones will rebuild a hypergraph closer to the random
+    reference, while a good ranker stays closer to the observed H.
+    """
+    test_pos, negs = reconstruction_candidates(item, k)
+    candidates = test_pos + negs
+    n = item["X"].shape[0]
+    if not candidates:
+        H = incidence_from_edges(n, list(item["train_e"]))
+        return H, {"n_keep": 0, "n_tp": 0, "n_fp": 0}
+    scores = np.asarray(scorer(item, candidates)[:, 0])
+    n_keep = min(max(len(test_pos), 1), len(candidates))
+    order = np.argsort(-scores)[:n_keep]
+    keep = [candidates[i] for i in order]
+    pos_set = set(map(tuple, test_pos))
+    n_tp = sum(1 for e in keep if tuple(e) in pos_set)
+    H = incidence_from_edges(n, list(item["train_e"]) + keep)
+    return H, {
+        "n_keep": int(len(keep)),
+        "n_tp": int(n_tp),
+        "n_fp": int(len(keep) - n_tp),
+        "n_above_threshold": int((scores >= threshold).sum()),
+    }
+
+
+def random_matched_hypergraph(item, n_keep: int, k=3, seed: int = 540):
+    rng = np.random.default_rng(seed)
+    test_pos, negs = reconstruction_candidates(item, k)
+    candidates = test_pos + negs
+    n = item["X"].shape[0]
+    if not candidates or n_keep <= 0:
+        keep = []
+    else:
+        n_keep = min(int(n_keep), len(candidates))
+        pick = rng.choice(len(candidates), size=n_keep, replace=False)
+        keep = [candidates[i] for i in pick]
+    return incidence_from_edges(n, list(item["train_e"]) + keep)
 
 
 def enrichment_table(item):
@@ -311,6 +368,9 @@ def run(config_path: Path | None = None):
     hist_h = torch_train(hgnn, "hgnn", train_p, cfg, device, k_list, neg_types)
     print("[train] Clique-expansion GCN")
     hist_g = torch_train(gcn, "gcn", train_p, cfg, device, k_list, neg_types)
+    print("[train] HGNN without Pol II / RNA / gene-count inputs (cluster leakage control)")
+    hgnn_noleak = SpectralHGNN(in_dim, hidden_dim=int(cfg["model"]["hidden_dim"]), n_layers=int(cfg["model"]["n_layers"]), dropout=float(cfg["model"]["dropout"]))
+    hist_nl = torch_train(hgnn_noleak, "hgnn", train_p, cfg, device, k_list, neg_types, mask_cols=LEAK_COLS)
 
     # SVD / HAT logistic baseline trained on flattened train examples
     pos, neg = [], []
@@ -347,21 +407,57 @@ def run(config_path: Path | None = None):
     def gcn_score(item, edges):
         return predict_model(gcn, "gcn", item, edges, device)
 
+    def hgnn_noleak_score(item, edges):
+        return predict_model(hgnn_noleak, "hgnn", item, edges, device, mask_cols=LEAK_COLS)
+
+    def hgnn_zero_leak_eval(item, edges):
+        return predict_model(hgnn, "hgnn", item, edges, device, mask_cols=LEAK_COLS)
+
+    def hgnn_zero_spec_eval(item, edges):
+        return predict_model(hgnn, "hgnn", item, edges, device, drop_spec=True)
+
     scorers = {"hgnn": hgnn_score, "gcn": gcn_score, "svd": svd_score}
+    leak_scorers = {
+        "hgnn_noleak": hgnn_noleak_score,
+        "hgnn_zero_leak_at_eval": hgnn_zero_leak_eval,
+        "hgnn_zero_spec_at_eval": hgnn_zero_spec_eval,
+    }
     test_report, test_curves = score_split(test_p, "test", k_list, neg_types, scorers, device)
     val_report, _ = score_split(val_p, "val", k_list, neg_types, scorers, device)
+    test_leak, _ = score_split(test_p, "test", k_list, neg_types, leak_scorers, device)
+    val_leak, _ = score_split(val_p, "val", k_list, neg_types, leak_scorers, device)
+    test_report.update(test_leak)
+    val_report.update(val_leak)
 
-    # Entropy / similarity on chr22 predicted hypergraphs
+    # Entropy / similarity on predicted hypergraphs, with SVD, GCN, and a
+    # size-matched random reconstruction as reference points.
     spectral_diag = {}
+    k_spec = int(cfg["model"]["spectral_dim"])
     for item in test_p:
-        obs_H = incidence_from_edges(item["X"].shape[0], item["train_e"] + item["val_e"] + item["test_e"])
-        diag = {"observed_entropy": hypergraph_entropy(obs_H)}
+        n = item["X"].shape[0]
+        obs_H = incidence_from_edges(n, item["train_e"] + item["val_e"] + item["test_e"])
+        support_H = incidence_from_edges(n, list(item["train_e"]))
+        diag = {
+            "observed_entropy": hypergraph_entropy(obs_H),
+            "support_entropy": hypergraph_entropy(support_H),
+            "support_similarity_to_obs": hypergraph_similarity(obs_H, support_H, k=k_spec),
+        }
+        n_keep_ref = None
         for name, fn in scorers.items():
-            pred_H = predicted_hypergraph(item, fn, k=3)
+            pred_H, counts = predicted_hypergraph(item, fn, k=3)
             diag[name] = {
                 "entropy": hypergraph_entropy(pred_H),
-                "similarity_to_obs": hypergraph_similarity(obs_H, pred_H, k=int(cfg["model"]["spectral_dim"])),
+                "similarity_to_obs": hypergraph_similarity(obs_H, pred_H, k=k_spec),
+                **counts,
             }
+            if name == "hgnn":
+                n_keep_ref = counts["n_keep"]
+        rand_H = random_matched_hypergraph(item, n_keep_ref or 0, k=3, seed=cfg["seed"])
+        diag["random"] = {
+            "entropy": hypergraph_entropy(rand_H),
+            "similarity_to_obs": hypergraph_similarity(obs_H, rand_H, k=k_spec),
+            "n_keep": int(n_keep_ref or 0),
+        }
         spectral_diag[item["chrom"]] = diag
 
     # Enrichment on observed labels
@@ -398,12 +494,22 @@ def run(config_path: Path | None = None):
     out = {
         "val": val_report,
         "test": test_report,
-        "history": {"hgnn": hist_h, "gcn": hist_g},
+        "history": {"hgnn": hist_h, "gcn": hist_g, "hgnn_noleak": hist_nl},
         "spectral": spectral_diag,
         "enrichment": enrich,
         "transfer": transfer,
         "test_chroms": [p["chrom"] for p in test_p],
         "n_train_graphs": len(train_p),
+        "leakage_controls": {
+            "spectral_features": "Fiedler/SVD computed on H_support (70% train split of that chromosome); held-out hyperedges are never in L",
+            "compartment_pc1": "recomputed from H_support, not the full observed incidence",
+            "cluster_label_defining_inputs": ["pol2", "rna", "n_genes", "n_tf"],
+            "cluster_ablations": [
+                "hgnn_noleak: trained with those columns zeroed",
+                "hgnn_zero_leak_at_eval: trained HGNN scored with those columns zeroed",
+                "hgnn_zero_spec_at_eval: trained HGNN scored with spectral skip features zeroed",
+            ],
+        },
     }
     # numpy-safe JSON
     def _conv(o):
@@ -421,7 +527,16 @@ def run(config_path: Path | None = None):
             {"chrom": p["chrom"], "n_nodes": p["X"].shape[0], "n_train": len(p["train_e"]), "n_test": len(p["test_e"]), "order_hist": np.bincount([len(e) for e in p["all_edges"]], minlength=9)}
             for p in test_p
         ], "gm_chr22": next((p for p in test_p if p["chrom"] == "chr22"), None)}, handle)
-    torch.save({"hgnn": hgnn.state_dict(), "gcn": gcn.state_dict(), "in_dim": in_dim}, results_dir / "models.pt")
+    torch.save(
+        {
+            "hgnn": hgnn.state_dict(),
+            "gcn": gcn.state_dict(),
+            "hgnn_noleak": hgnn_noleak.state_dict(),
+            "in_dim": in_dim,
+            "leak_cols": LEAK_COLS.tolist(),
+        },
+        results_dir / "models.pt",
+    )
     print("[train] wrote", results_dir / "metrics.json")
     return out
 

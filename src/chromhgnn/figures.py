@@ -119,15 +119,52 @@ def entropy_plot(metrics, out):
     chroms = list(spec.keys())
     if not chroms:
         return
-    fig, ax = plt.subplots(figsize=(6.0, 3.6))
+    series = [
+        ("observed_entropy", "Observed", "#1f4e79", None),
+        ("support_entropy", "Support only", "#9ecae1", None),
+        ("hgnn", "HGNN", "#f58518", "entropy"),
+        ("gcn", "GCN", "#e45756", "entropy"),
+        ("svd", "SVD logistic", "#54a24b", "entropy"),
+        ("random", "Random matched", "#b279a2", "entropy"),
+    ]
+    fig, ax = plt.subplots(figsize=(6.6, 3.8))
     x = np.arange(len(chroms))
-    obs = [spec[c]["observed_entropy"] for c in chroms]
-    hgnn = [spec[c].get("hgnn", {}).get("entropy", np.nan) for c in chroms]
-    ax.plot(x, obs, "o-", label="Observed", color="#1f4e79")
-    ax.plot(x, hgnn, "s--", label="HGNN predicted", color="#f58518")
+    width = 0.13
+    offset = (len(series) - 1) / 2.0
+    for i, (key, lab, color, inner) in enumerate(series):
+        if inner is None:
+            vals = [spec[c].get(key, np.nan) for c in chroms]
+        else:
+            vals = [spec[c].get(key, {}).get(inner, np.nan) for c in chroms]
+        ax.bar(x + (i - offset) * width, vals, width, label=lab, color=color, edgecolor="black", lw=0.3)
     ax.set_xticks(x, chroms)
-    ax.set_ylabel("Hypergraph entropy")
-    ax.set_title("Does prediction preserve hypergraph entropy?")
+    ax.set_ylabel("Hypergraph entropy S(H)")
+    ax.set_title("Entropy needs a reference: observed, support, models, random")
+    ax.legend(frameon=False, ncol=2, fontsize=8)
+    fig.tight_layout()
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+
+
+def cluster_ablation_plot(metrics, out):
+    names = [
+        ("hgnn", "HGNN"),
+        ("gcn", "GCN"),
+        ("svd", "SVD"),
+        ("hgnn_noleak", "HGNN trained\nwithout Pol II/RNA"),
+        ("hgnn_zero_leak_at_eval", "HGNN, Pol II/RNA\nzeroed at eval"),
+        ("hgnn_zero_spec_at_eval", "HGNN, spectral\nfeatures zeroed"),
+    ]
+    fig, ax = plt.subplots(figsize=(7.2, 3.8))
+    x = np.arange(len(names))
+    val = [metrics.get("val", {}).get(k, {}).get("cluster", {}).get("auc", np.nan) for k, _ in names]
+    test = [metrics.get("test", {}).get(k, {}).get("cluster", {}).get("auc", np.nan) for k, _ in names]
+    ax.bar(x - 0.18, val, 0.36, label="Validation (chr19–20)", color="#1f4e79", edgecolor="black", lw=0.3)
+    ax.bar(x + 0.18, test, 0.36, label="Test (chr21–22)", color="#f58518", edgecolor="black", lw=0.3)
+    ax.set_xticks(x, [lab for _, lab in names], fontsize=8)
+    ax.set_ylabel("Cluster AUC")
+    ax.set_ylim(0.45, 1.02)
+    ax.set_title("Cluster head: does the model just read Pol II / RNA back?")
     ax.legend(frameon=False)
     fig.tight_layout()
     fig.savefig(out, bbox_inches="tight")
@@ -203,6 +240,7 @@ def main():
     aupr_by_k(metrics, fig_dir / "fig_aupr_by_k.png")
     hardneg_plot(metrics, fig_dir / "fig_hard_negatives.png")
     entropy_plot(metrics, fig_dir / "fig_entropy.png")
+    cluster_ablation_plot(metrics, fig_dir / "fig_cluster_ablation.png")
     act = enrichment_plot(gm, fig_dir / "fig_enrichment.png")
     (ROOT / "results" / "activity_enrichment.json").write_text(json.dumps(act, indent=2))
     loss_plot(metrics, fig_dir / "fig_loss.png")
