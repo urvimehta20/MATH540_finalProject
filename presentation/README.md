@@ -1,7 +1,20 @@
-# 3-minute final presentation
+# Final presentation (3 minutes)
 
-**Slides (submit / project):** [`MATH540_Final_Presentation_UrviMehta.pdf`](MATH540_Final_Presentation_UrviMehta.pdf)
+Michigan Engineering 16:9 PowerPoint. Five slides. Speaker notes are on each slide.
 
-**Speaker script:** [`speaker_script.md`](speaker_script.md) — ~440 words, timed to the four slides.
+**Slides:** [`MATH540_Final_Presentation_UrviMehta.pptx`](MATH540_Final_Presentation_UrviMehta.pptx)
 
-To edit and re-export: open `final_slides.html` in Chrome → Print → Save as PDF → Landscape, no headers/footers.
+**Script:** [`speaker_script.md`](speaker_script.md) — timed to 3:00.
+
+| t | Slide |
+|---|---|
+| 0:00 | Title |
+| 0:15 | The published exam is too easy |
+| 0:45 | What I ran (four experiments) |
+| 1:35 | Result: 0.95 → 0.68 |
+| 2:30 | Takeaways |
+| 3:00 | Stop |
+
+If running long, skip the entropy sentence on slide 3.
+
+Rebuild: `python presentation/build_pptx.py`

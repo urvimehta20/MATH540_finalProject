@@ -1,45 +1,35 @@
-# 3-minute speaker script
+# Speaker script — 3 minutes
 
-About 440 words. Speak at a steady pace; glance at the slides, do not read them. Times are targets, not a clock to watch.
+Five slides. Speak these sentences; do not add. Target ~110 words/min.
 
----
+**Clock:** 0:00 title · 0:15 problem · 0:45 what I ran · 1:35 result · 2:30 takeaways · 3:00 stop.
 
-**Slide 1 — Why, and the claim** (0:00–0:50)
-
-Good morning. I am Urvi Mehta. This project asks a biological question, not an architectural one.
-
-A cell does not run on pairwise DNA loops alone. The genes that make a B cell a B cell are transcribed at hubs — places in the nucleus where several stretches of DNA occupy the same volume at once. Hi-C only records pairs, so it cannot tell a true three-way meeting from three independent loops. Pore-C can.
-
-Dotson, Chen, Lindsly, and the Rajapakse lab encoded those Pore-C meetings as a hypergraph, computed Laplacian entropy, and labeled transcription clusters. They pointed to neural prediction and then did not train a model. Later papers reported AUCs near 0.98. My claim is that those numbers were an easy exam.
-
-Against random groups of loci, my model also hits 0.95. Against sets that already have every pairwise contact, but were never seen together, it falls to 0.68. That drop is the result.
+If you run long, skip the entropy sentence on slide 3.
 
 ---
 
-**Slide 2 — What we built** (0:50–1:25)
+**1 Title** (15s)
 
-The data are public GM12878 Pore-C, binned at 1 megabase, orders 3, 4, and 5. Nodes are bins. Hyperedges are filtered concatemers. The operators are the same as the paper: the incidence matrix H, and the Laplacian L equals D minus H E-inverse H-transpose.
+I’m Urvi. MATH 540 final, building on Dotson, Chen, and Lindsly. The question is not whether I trained an HGNN. It is: do published AUCs near 0.98 mean multi-way chromatin prediction is solved?
 
-Two tasks. Task A: is this set a simultaneous contact? Task B: if it is observed, is it a transcription cluster — open, Pol-II occupied, and containing at least two expressed genes.
+**2 Problem** (30s)
 
-I train on chromosomes 1 through 18 and test on 21 and 22. Spectral features — Fiedler vector and SVD — are computed only on the support hyperedges of that chromosome. Held-out contacts never enter L. Baselines are a clique-expansion GCN, which throws the hyperedges away, and a HAT-style SVD logistic.
+Hi-C only sees pairs — you cannot tell a three-way meeting from three loops. Pore-C sees a simultaneous contact: one read is a hyperedge. Prior models report 0.98 against random groups of loci. That exam rewards genomic distance, not multi-way structure.
 
----
+**3 What I ran** (50s)
 
-**Slide 3 — Headline** (1:25–2:20)
+I built one-megabase incidence hypergraphs from GM12878 Pore-C, orders 3 to 5, chromosome-held-out. Same Laplacian as class; spectral features from support hyperedges only.
 
-Here is the exam MATCHA did not run. Random negatives, distance-matched negatives, and pairwise-but-not-multiway negatives.
+Four experiments. One: an incidence HGNN versus a clique GCN and SVD logistic. Two: three negatives — random, distance-matched, and pairwise-but-not-multiway. Three: a second head for transcription hubs, retrained without Pol II and RNA so it cannot cheat. Four: predicted hypergraphs scored with entropy against a random reconstruction, not just against the observed graph.
 
-Every model looks solved on the left. Distance matching already hurts. The rightmost group is the honest number: 0.68 for the HGNN, 0.71 for the GCN, 0.69 for SVD. They are the same.
+**4 Result** (55s)
 
-That is not a failure of the HGNN. After the pair filter, many three-way contacts are already cliques in the pairwise graph. At one megabase, most of “predicting multi-way structure” is genomic distance plus the pairwise backbone. If we only report 0.95, we are answering the wrong question.
+Left bars: random negatives, AUC 0.95 — the published exam. Right bars: every pair already touches, the group does not. That is the fair exam: 0.68. The red bars are a pairwise GCN. They match the HGNN.
 
----
+So at one megabase, most of “predict the hyperedge” is distance plus the pairwise backbone.
 
-**Slide 4 — What remains** (2:20–3:00)
+**5 Takeaways** (30s)
 
-The question that still has a biological answer is: which observed meetings look like transcription hubs?
+Published AUCs were an easy exam. A pairwise graph is enough for contacts. What still works is biological: tagging transcription hubs, 0.88, still 0.85 after holding out Pol II and RNA.
 
-On validation chromosomes the cluster head reaches 0.88, against 0.55 for SVD. If I train a second network with Pol II, RNA, and gene counts removed — the marks that define the label — it stays at 0.85. So it is not reading the answer off the input. Entropy of predicted hypergraphs is near the observed 3.37; a random reconstruction jumps to 3.52. That random bar is the reference the 0.002 gap never had.
-
-The takeaway: evaluation protocol decides whether multi-way prediction looks solved. Hard negatives, transcription-cluster labels, and spectral diagnostics — not the existence of another HGNN — are the contribution. Thank you.
+Bottom line: evaluation protocol, not architecture, decides whether this problem looks solved. Thank you.
